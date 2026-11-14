@@ -61,6 +61,7 @@ typedef int socket_t;
 #include "VMManager.h"
 #include "SIO/Pad/Pad.h"
 #include "SIO/Pad/PadDualshock2.h"
+#include "SPU2/spu2.h"
 
 #include "common/Error.h"
 #include "common/Image.h"
@@ -2502,6 +2503,16 @@ namespace DebugServer
 		return true;
 	}
 
+	// The patched SPU2::UpdateOutputVolume() mutes the output while HasClients() (README); have it
+	// re-check when the first client connects or the last one disconnects.
+	static void refreshOutputVolume()
+	{
+		Host::RunOnCPUThread([] {
+			if (VMManager::HasValidVM())
+				SPU2::UpdateOutputVolume();
+		});
+	}
+
 	static void clientHandler(socket_t sock)
 	{
 		std::string buffer;
@@ -2536,6 +2547,8 @@ namespace DebugServer
 		{
 			std::lock_guard lock(s_clientsMutex);
 			s_clients.erase(sock);
+			if (s_clients.empty())
+				refreshOutputVolume();
 		}
 		CLOSE_SOCKET(sock);
 		std::fprintf(stderr, "[DebugServer] Client disconnected\n");
@@ -2591,6 +2604,8 @@ namespace DebugServer
 			Host::RunOnCPUThread([] { R5900SymbolImporter.OnDebuggerOpened(); });
 			{
 				std::lock_guard lock(s_clientsMutex);
+				if (s_clients.empty())
+					refreshOutputVolume();
 				s_clients.insert(client);
 			}
 			std::thread(clientHandler, client).detach();

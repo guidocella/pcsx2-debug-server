@@ -21,7 +21,8 @@ namespace DebugServer
 	bool IsRunning();
 
 	// Whether a client (pcsx2-mcp-server) is connected. pcsx2-qt doesn't pause on focus loss while
-	// one is, since the debugger's user is in another window (patch in QtHost.cpp).
+	// one is, since the debugger's user is in another window (patch in QtHost.cpp), and the audio
+	// output is muted (patch in SPU2/spu2.cpp).
 	bool HasClients();
 
 	// Records a hit of a breakpoint or watchpoint with logging enabled, for

@@ -139,7 +139,12 @@ Patch PCSX2 with the DebugServer:
 5. Optionally, in `pcsx2-qt/QtHost.cpp`, `#include "pcsx2/DebugTools/DebugServer.h"` and add `&& !DebugServer::HasClients()`
    to the condition in `EmuThread::onApplicationStateChanged()` that pauses on focus loss, so "Pause On Focus Loss" doesn't
    pause the game while the MCP server is connected (you're in another window driving it).
-6. Build PCSX2 as usual (see PCSX2's build documentation for your platform).
+6. Optionally, in `pcsx2/SPU2/spu2.cpp`, `#include "DebugTools/DebugServer.h"` and replace the `s_output_muted` checks
+   in `CreateOutputStream()`, `UpdateOutputVolume()`, `SaveOutputVolume()` and `OnTargetSpeedChanged()` with
+   `(s_output_muted || DebugServer::HasClients())`, so the game is muted while the MCP server is connected. The DebugServer
+   calls `UpdateOutputVolume()` when the first client connects and when the last one disconnects; the user's own mute
+   setting is left alone.
+7. Build PCSX2 as usual (see PCSX2's build documentation for your platform).
 
 On startup PCSX2 logs `[DebugServer] Listening on 127.0.0.1:21512`. Set `PCSX2_DEBUG_SERVER_PORT` to use another port
 (and `PCSX2_DEBUG_PORT` for the MCP server to match). The server only listens on localhost.
