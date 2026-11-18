@@ -610,11 +610,15 @@ tool('pcsx2_get_log',
   },
 );
 
-tool('pcsx2_clear_breakpoints', 'Remove ALL breakpoints and watchpoints on both CPUs.',
+tool('pcsx2_clear_breakpoints', 'Remove ALL breakpoints and watchpoints on both CPUs, and empty the pcsx2_get_log log.',
   {},
   async () => {
     await dbg.call('clear_breakpoints');
-    return 'All breakpoints and watchpoints cleared.';
+    // Log-only hits keep accumulating while the VM runs between tool calls,
+    // and the log survives savestate loads: without this, the next get_log
+    // starts with hits of the breakpoints just removed.
+    await dbg.call('get_log', { clear: true, max: 0 });
+    return 'All breakpoints and watchpoints cleared, and the log emptied.';
   },
 );
 
