@@ -3,116 +3,36 @@
 <img width="500" height="500" alt="PCSX2-MCP" src="https://github.com/user-attachments/assets/e35e394e-87f0-4ce5-ab14-e4fdcfa079ca" />
 </p>
 
-## A PCSX2 modification and MCP server
+## A debug server compiled into PCSX2
 
-> **Debug PS2 games in PCSX2 from your AI assistant.**
-> Breakpoints, watchpoints, stepping, registers, disassembly, symbols, memory search, controller input, screenshots and savestates — all as MCP tools.
+> Breakpoints, watchpoints, stepping, registers, disassembly, symbols, memory search, controller input, screenshots and
+> savestates over a JSON/TCP socket, for scripts.
 
 ```
-┌──────────────┐   stdio (MCP)   ┌────────────────────┐   TCP 127.0.0.1:21512   ┌──────────────────┐
-│ AI assistant │ ◄─────────────► │  pcsx2-mcp-server  │ ◄─────────────────────► │ PCSX2            │
-│ (Claude etc) │                 │  (Node.js)         │                         │  + DebugServer   │
-└──────────────┘                 └────────────────────┘                         └──────────────────┘
+┌────────────────────────┐   TCP 127.0.0.1:21512   ┌──────────────────┐
+│ ps2.py / pcsx2dbg.py   │ ◄─────────────────────► │ PCSX2            │
+│ (pcsx2-tools, Python)  │                         │  + DebugServer   │
+└────────────────────────┘                         └──────────────────┘
 ```
 
-This repository contains two pieces:
+**`pcsx2-plugin/`** holds `DebugServer.cpp/.h`, a small JSON-over-TCP server compiled into PCSX2. It exposes PCSX2's
+own debugger internals (`DebugInterface`, `CBreakPoints`, the symbol database, the stack walker, the GS) and runs
+state-changing operations on the CPU thread like PCSX2's Qt debugger does. The clients are in
+`/home/guido/.local/src/reverse-engineering/pcsx2-tools/`: `ps2.py` on the command line and `pcsx2dbg.py` for scripts.
+(This repository used to have an MCP server too, hence its name.)
 
-- **`pcsx2-plugin/`** — `DebugServer.cpp/.h`, a small JSON-over-TCP server compiled into PCSX2. It exposes PCSX2's
-  own debugger internals (`DebugInterface`, `CBreakPoints`, the symbol database, the stack walker, the GS) and runs
-  state-changing operations on the CPU thread like PCSX2's Qt debugger does.
-- **`pcsx2-mcp-server/`** — the MCP server that turns those into tools.
+When the VM stops, commands report **why**: which breakpoint or watchpoint fired (tracked via hit counters, so this works
+whether or not PCSX2's own debugger window is open), and where each CPU is, with function names.
+
+The first connection has the same effect as opening PCSX2's debugger: PCSX2 imports the ELF's symbols and scans
+for functions according to *Settings → Debug → Analysis*, so disassembly and backtraces show function names. ELFs
+booted later are analysed by themselves.
 
 The full PCSX2 source is not included; see [Building](#building).
 
 ---
 
-## Tools
-
-Addresses are **PCSX2 debugger expression** strings: bare numbers are hex (`1000e0`), and registers, symbols,
-arithmetic and dereferences work (`a0+10`, `sp`, `main`, `[gp-7ff0]`). A JSON number is read as hex digits too, since
-JSON can't write hex.
-Most tools take `cpu: "ee" | "iop"` (default EE). Unknown parameters are rejected rather than ignored.
-
-| Area | Tools |
-|---|---|
-| Status | `pcsx2_status` — running/paused, PCs, game title/serial/CRCs; connects automatically |
-| Memory | `pcsx2_read_memory` (hexdump or typed u8…f64), `pcsx2_write_memory` (hex bytes, or typed values such as a list of u32 words), `pcsx2_read_string` (ASCII/UTF-8/Shift-JIS), `pcsx2_find_pattern` (bytes with `??` wildcards, or a typed value) |
-| Value hunting | `pcsx2_memory_snapshot` + `pcsx2_memory_diff` — cheat-search style narrowing with changed/unchanged/increased/decreased/equals filters |
-| Registers | `pcsx2_read_registers` (GPR, CP0, FPR, FCR, VU0F, VU0I, GSPRIV or all), `pcsx2_write_register` (by name), `pcsx2_set_pc` |
-| Code | `pcsx2_disassemble` (marks PC, breakpoints and function labels), `pcsx2_assemble` (PCSX2's assembler plus `li`; prints pnach lines, optionally writes), `pcsx2_evaluate`, `pcsx2_lookup_symbol`, `pcsx2_list_functions`, `pcsx2_analyze` |
-| Breakpoints | `pcsx2_set_breakpoint` (conditions, log-only tracing with optional caller backtraces and float/decimal formatting, max hits), `pcsx2_get_log` (logged hits, or grouped with counts), `pcsx2_remove_breakpoint`, `pcsx2_enable_breakpoint`, `pcsx2_list_breakpoints`, `pcsx2_clear_breakpoints` (also empties the log) |
-| Watchpoints | `pcsx2_set_watchpoint` (read/write/readwrite/onchange, conditions, log-only tracing with optional caller backtraces), `pcsx2_remove_watchpoint`, `pcsx2_enable_watchpoint` |
-| Execution | `pcsx2_pause`, `pcsx2_continue` (optionally waiting for a breakpoint), `pcsx2_wait`, `pcsx2_step` (into/over/out, branch-aware), `pcsx2_run_to`, `pcsx2_frame_advance` |
-| System | `pcsx2_get_threads`, `pcsx2_get_modules` (IOP IRX modules), `pcsx2_get_backtrace` (any thread) |
-| Input | `pcsx2_input` — press (for N frames), hold or release DualShock 2 buttons and sticks; deterministic while paused |
-| Media | `pcsx2_screenshot` (returns a PNG image, works while paused), `pcsx2_save_state` / `pcsx2_load_state` (slot 1–10 or a file path) |
-| Cheats | `pcsx2_reload_cheats` — reload pnach cheats and patches, and which ones are enabled (`[Cheats] Enable = <name>` in `gamesettings/<serial>_<crc>.ini`), from disk; continuous lines take effect immediately |
-| PS2Recomp | `ps2recomp_lookup_function`, `ps2recomp_list_overrides` — only when `PS2RECOMP_ROOT` is set |
-
-When the VM stops, tools report **why**: which breakpoint or watchpoint fired (tracked via hit counters, so this works
-whether or not PCSX2's own debugger window is open), and where each CPU is, with function names.
-
-Connecting the MCP server has the same effect as opening PCSX2's debugger: PCSX2 imports the ELF's symbols and scans
-for functions according to *Settings → Debug → Analysis*, so disassembly and backtraces show function names.
-
-### Example workflows
-
-```
-> Pause PCSX2 and show me the backtrace
-> Disassemble the caller, then set a breakpoint on its first instruction if a0 == 3
-> Continue and wait for the breakpoint; show the registers
-> Step over 5 instructions
-```
-
-```
-> Take a screenshot, press Start, then press Cross for 10 frames and screenshot again
-```
-
-```
-> Log a 2-frame backtrace at 139340 without pausing, run for a second, and summarize the log
-```
-
-```
-> Snapshot EE RAM. (lose some HP in game) Diff as u16 decreased.
-> (heal) Diff again as increased. Set a write watchpoint on what's left and continue.
-```
-
----
-
 ## Setup
-
-### MCP server
-
-Requires Node.js ≥ 20.
-
-```bash
-cd pcsx2-mcp-server
-npm install
-npm run build
-```
-
-Then register `node <repo>/pcsx2-mcp-server/dist/index.js` with your MCP client, e.g. for Claude Code:
-
-```bash
-claude mcp add pcsx2 -- node /path/to/PCSX2-MCP/pcsx2-mcp-server/dist/index.js
-```
-
-or in a JSON config (Claude Desktop, VS Code, …):
-
-```json
-{
-  "mcpServers": {
-    "pcsx2": { "command": "node", "args": ["/path/to/PCSX2-MCP/pcsx2-mcp-server/dist/index.js"] }
-  }
-}
-```
-
-Environment variables:
-
-| Variable | Default | |
-|---|---|---|
-| `PCSX2_DEBUG_PORT` | `21512` | DebugServer port |
-| `PS2RECOMP_ROOT` | unset | Path to a PS2Recomp checkout; enables the `ps2recomp_*` tools |
 
 ### Building
 
@@ -146,18 +66,11 @@ Patch PCSX2 with the DebugServer:
 7. Build PCSX2 as usual (see PCSX2's build documentation for your platform).
 
 On startup PCSX2 logs `[DebugServer] Listening on 127.0.0.1:21512`. Set `PCSX2_DEBUG_SERVER_PORT` to use another port
-(and `PCSX2_DEBUG_PORT` for the MCP server to match). The server only listens on localhost.
+(and `PCSX2_DEBUG_PORT` for the clients to match). The server only listens on localhost.
 
 Clients count as present (muted audio, no pause on focus loss, see steps 5 and 6) while connected and for
 `PCSX2_DEBUG_SERVER_LINGER` seconds (default 600) after their last request, so clients that connect once per command
 keep that state between commands.
-
----
-
-## Scripting
-
-`/home/guido/.local/src/reverse-engineering/pcsx2-tools/` has a command-line client (`ps2.py`) and a Python library
-(`pcsx2dbg.py`) for the same DebugServer, for use without MCP.
 
 ---
 
@@ -186,7 +99,7 @@ connection are answered in order. Address-like fields take a number or an expres
 | `set_memcheck` | `address`, `size` or `end`, `type` (`read`/`write`/`readwrite`/`onchange`), plus the breakpoint options, including `backtrace` |
 | `remove_memcheck`, `enable_memcheck` | `address` (and optionally `size`/`end`), `enabled` |
 | `list_breakpoints`, `clear_breakpoints` | |
-| `get_log` | `summarize`, `clear`, `max` → `total`, `dropped`, `entries` or `groups` (with `count`), `distinct`; the buffer keeps the last 100000 hits. Log-only breakpoints keep recording while the VM runs between tool calls, and the buffer survives savestate loads, so empty it (or clear the breakpoints, which the MCP tool follows with an empty `get_log`) before the run you want to read |
+| `get_log` | `summarize`, `clear`, `max` → `total`, `dropped`, `entries` or `groups` (with `count`), `distinct`; the buffer keeps the last 100000 hits. Log-only breakpoints keep recording while the VM runs between commands, and the buffer survives savestate loads, so empty it (or clear the breakpoints, which `ps2.py clear` follows with an empty `get_log`) before the run you want to read |
 | `pause`, `resume` | |
 | `wait` | `timeout_ms` → `timed_out`, `stop` |
 | `step`, `step_over`, `step_out`, `run_to` | `address` (run_to), `timeout_ms` → `stop` |
@@ -209,11 +122,11 @@ connection are answered in order. Address-like fields take a number or an expres
 |---|---|
 | `DebugServer is not listening` | Use the patched PCSX2 and check its log for `[DebugServer] Listening`. |
 | `no VM running` | Boot a game (or the BIOS) first. |
-| `the VM must be paused` | Stepping, `run_to`, register writes and frame advance need `pcsx2_pause` first. |
-| No function names | Symbols come from the ELF and PCSX2's function scan; run `pcsx2_analyze`, and check *Settings → Debug → Analysis*. |
+| `the VM must be paused` | Stepping, `run_to`, register writes and frame advance need the VM paused first (`ps2.py pause`). |
+| No function names | Symbols come from the ELF and PCSX2's function scan; run `ps2.py analyze`, and check *Settings → Debug → Analysis*. |
 | Input has no effect | Port must have a DualShock 2 configured; holding the same input on a real controller overrides it. |
-| Game hangs after `load_state` | The savestate restored RAM from before code written by `pcsx2_assemble`/`pcsx2_write_memory`, so a hook can jump into a code cave that is now empty. Rewrite the cave after loading, or put the code in a pnach and `pcsx2_reload_cheats` (continuous lines are reapplied every frame). |
-| A `pcsx2_write_memory`/`pcsx2_assemble` edit has no effect | An enabled pnach (cheat, or a patch such as the widescreen one) writes the same address with a continuous `patch=1` line, which is reapplied every vsync and overwrites the edit at the next frame. Edit the pnach and `pcsx2_reload_cheats` instead, or read the address back after a frame advance to check. |
+| Game hangs after `load_state` | The savestate restored RAM from before code written with `assemble`/`write_memory`, so a hook can jump into a code cave that is now empty. Rewrite the cave after loading, or put the code in a pnach and `ps2.py cheats` (continuous lines are reapplied every frame). |
+| A `write_memory`/`assemble` edit has no effect | An enabled pnach (cheat, or a patch such as the widescreen one) writes the same address with a continuous `patch=1` line, which is reapplied every vsync and overwrites the edit at the next frame. Edit the pnach and `ps2.py cheats` instead, or read the address back after a frame advance to check. |
 | Original code still runs patched after disabling a cheat | Savestates keep patched RAM, so unloading a pnach doesn't restore the original instructions; write them back by hand. |
 
 ---
@@ -222,4 +135,3 @@ connection are answered in order. Address-like fields take a number or an expres
 
 - **PCSX2**: GPL-3.0+ ([upstream](https://github.com/PCSX2/pcsx2))
 - **DebugServer**: GPL-3.0+
-- **MCP server**: MIT

@@ -2,7 +2,7 @@
 // SPDX-License-Identifier: GPL-3.0+
 //
 // PCSX2 Debug Server — a JSON/TCP debugging API on top of DebugInterface and
-// CBreakPoints, used by pcsx2-mcp-server. See DebugServer.cpp for the protocol.
+// CBreakPoints, used by pcsx2-tools (ps2.py, pcsx2dbg.py). See DebugServer.cpp for the protocol.
 
 #pragma once
 

@@ -4,10 +4,6 @@ pcsx2-src/
 # Release output
 release/
 
-# Node
-pcsx2-mcp-server/node_modules/
-pcsx2-mcp-server/dist/
-
 # Debug symbols
 *.pdb
 *.exp
