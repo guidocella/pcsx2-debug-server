@@ -151,6 +151,17 @@ On startup PCSX2 logs `[DebugServer] Listening on 127.0.0.1:21512`. Set `PCSX2_D
 
 ---
 
+## Scripting
+
+For loops of many calls (sweeping a value and screenshotting each, say), `scripts/pcsx2dbg.py` is a small Python client
+for the DebugServer: `Debugger().call(cmd, **params)` sends any command below, with helpers for memory, frame advance,
+input, savestates and screenshots (PIL images). It can stay connected next to the MCP server. Its `load_state` pauses
+first, because a load keeps the VM running or paused as it was (the MCP `pcsx2_load_state` loads into a running VM,
+so frames pass before a following `pcsx2_pause`); after a load the GS has no frame to screenshot until about 3 frames
+have been advanced, which its `screenshot` does by itself.
+
+---
+
 ## DebugServer protocol
 
 Newline-delimited JSON over TCP. Each request is an object with `cmd`, optional `id` (echoed back) and `cpu`
