@@ -138,27 +138,26 @@ Patch PCSX2 with the DebugServer:
    a format like `{[a0+4]}` is rejected whenever `a0` doesn't hold a valid pointer at the moment the breakpoint is set.
 5. Optionally, in `pcsx2-qt/QtHost.cpp`, `#include "pcsx2/DebugTools/DebugServer.h"` and add `&& !DebugServer::HasClients()`
    to the condition in `EmuThread::onApplicationStateChanged()` that pauses on focus loss, so "Pause On Focus Loss" doesn't
-   pause the game while the MCP server is connected (you're in another window driving it).
+   pause the game while a client is connected or lingering (you're in another window driving it).
 6. Optionally, in `pcsx2/SPU2/spu2.cpp`, `#include "DebugTools/DebugServer.h"` and replace the `s_output_muted` checks
    in `CreateOutputStream()`, `UpdateOutputVolume()`, `SaveOutputVolume()` and `OnTargetSpeedChanged()` with
-   `(s_output_muted || DebugServer::HasClients())`, so the game is muted while the MCP server is connected. The DebugServer
-   calls `UpdateOutputVolume()` when the first client connects and when the last one disconnects; the user's own mute
-   setting is left alone.
+   `(s_output_muted || DebugServer::HasClients())`, so the game is muted while a client is connected or lingering. The DebugServer
+   calls `UpdateOutputVolume()` when that changes; the user's own mute setting is left alone.
 7. Build PCSX2 as usual (see PCSX2's build documentation for your platform).
 
 On startup PCSX2 logs `[DebugServer] Listening on 127.0.0.1:21512`. Set `PCSX2_DEBUG_SERVER_PORT` to use another port
 (and `PCSX2_DEBUG_PORT` for the MCP server to match). The server only listens on localhost.
 
+Clients count as present (muted audio, no pause on focus loss, see steps 5 and 6) while connected and for
+`PCSX2_DEBUG_SERVER_LINGER` seconds (default 600) after their last request, so clients that connect once per command
+keep that state between commands.
+
 ---
 
 ## Scripting
 
-For loops of many calls (sweeping a value and screenshotting each, say), `scripts/pcsx2dbg.py` is a small Python client
-for the DebugServer: `Debugger().call(cmd, **params)` sends any command below, with helpers for memory, frame advance,
-input, savestates and screenshots (PIL images). It can stay connected next to the MCP server. Its `load_state` pauses
-first, because a load keeps the VM running or paused as it was (the MCP `pcsx2_load_state` loads into a running VM,
-so frames pass before a following `pcsx2_pause`); after a load the GS has no frame to screenshot until about 3 frames
-have been advanced, which its `screenshot` does by itself.
+`/home/guido/.local/src/reverse-engineering/pcsx2-tools/` has a command-line client (`ps2.py`) and a Python library
+(`pcsx2dbg.py`) for the same DebugServer, for use without MCP.
 
 ---
 

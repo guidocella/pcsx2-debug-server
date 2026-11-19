@@ -79,6 +79,7 @@ typedef int socket_t;
 #include <iterator>
 #include <map>
 #include <mutex>
+#include <utility>
 #include <optional>
 #include <set>
 #include <string>
@@ -2490,6 +2491,18 @@ namespace DebugServer
 	static std::mutex s_clientsMutex;
 	static std::set<socket_t> s_clients;
 
+	// Scripts connect for one command at a time, so HasClients() stays true for a while after the
+	// last request (PCSX2_DEBUG_SERVER_LINGER seconds, default 600): the game stays muted and doesn't
+	// pause on focus loss between commands.
+	static int s_lingerSeconds = 600;
+	static std::atomic<int64_t> s_lastRequest{INT64_MIN / 2}; // steady_clock milliseconds
+	static bool s_active = false; // HasClients() when the output volume was last refreshed
+
+	static int64_t nowMs()
+	{
+		return std::chrono::duration_cast<std::chrono::milliseconds>(std::chrono::steady_clock::now().time_since_epoch()).count();
+	}
+
 	static bool sendAll(socket_t sock, const std::string& data)
 	{
 		size_t sent = 0;
@@ -2504,9 +2517,13 @@ namespace DebugServer
 	}
 
 	// The patched SPU2::UpdateOutputVolume() mutes the output while HasClients() (README); have it
-	// re-check when the first client connects or the last one disconnects.
+	// re-check when that changes: a client connects, or the linger after the last request runs out.
 	static void refreshOutputVolume()
 	{
+		const bool active = HasClients();
+		if (active == s_active)
+			return;
+		s_active = active;
 		Host::RunOnCPUThread([] {
 			if (VMManager::HasValidVM())
 				SPU2::UpdateOutputVolume();
@@ -2537,7 +2554,9 @@ namespace DebugServer
 					line.remove_suffix(1);
 				if (line.empty())
 					continue;
+				s_lastRequest.store(nowMs());
 				alive = sendAll(sock, handleLine(line) + '\n');
+				s_lastRequest.store(nowMs());
 			}
 			buffer.erase(0, start);
 			if (!alive)
@@ -2547,8 +2566,6 @@ namespace DebugServer
 		{
 			std::lock_guard lock(s_clientsMutex);
 			s_clients.erase(sock);
-			if (s_clients.empty())
-				refreshOutputVolume();
 		}
 		CLOSE_SOCKET(sock);
 		std::fprintf(stderr, "[DebugServer] Client disconnected\n");
@@ -2590,6 +2607,7 @@ namespace DebugServer
 			FD_ZERO(&readSet);
 			FD_SET(s_listenSocket, &readSet);
 			timeval tv = {0, 250000};
+			refreshOutputVolume();
 			if (select(static_cast<int>(s_listenSocket) + 1, &readSet, nullptr, nullptr, &tv) <= 0)
 				continue;
 
@@ -2601,13 +2619,17 @@ namespace DebugServer
 			std::fprintf(stderr, "[DebugServer] Client connected\n");
 			// Behave like the Qt debugger being opened: import ELF symbols and
 			// scan for functions (subject to the debugger analysis settings).
-			Host::RunOnCPUThread([] { R5900SymbolImporter.OnDebuggerOpened(); });
+			// Once is enough: the importer then treats the debugger as open and
+			// analyses each ELF booted later by itself, while calling it again
+			// re-analyses an ELF that booted before the first connection.
+			static bool s_debuggerOpened = false;
+			if (!std::exchange(s_debuggerOpened, true))
+				Host::RunOnCPUThread([] { R5900SymbolImporter.OnDebuggerOpened(); });
 			{
 				std::lock_guard lock(s_clientsMutex);
-				if (s_clients.empty())
-					refreshOutputVolume();
 				s_clients.insert(client);
 			}
+			refreshOutputVolume();
 			std::thread(clientHandler, client).detach();
 		}
 
@@ -2632,6 +2654,8 @@ namespace DebugServer
 #endif
 		if (const char* env = std::getenv("PCSX2_DEBUG_SERVER_PORT"))
 			port = std::atoi(env);
+		if (const char* env = std::getenv("PCSX2_DEBUG_SERVER_LINGER"))
+			s_lingerSeconds = std::max(0, std::atoi(env));
 		s_serverThread = std::thread(serverLoop, port);
 	}
 
@@ -2660,8 +2684,12 @@ namespace DebugServer
 
 	bool HasClients()
 	{
-		std::lock_guard lock(s_clientsMutex);
-		return !s_clients.empty();
+		{
+			std::lock_guard lock(s_clientsMutex);
+			if (!s_clients.empty())
+				return true;
+		}
+		return nowMs() - s_lastRequest.load() < static_cast<int64_t>(s_lingerSeconds) * 1000;
 	}
 
 } // namespace DebugServer
