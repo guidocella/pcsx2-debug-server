@@ -57,6 +57,8 @@ typedef int socket_t;
 #include "Host.h"
 #include "MTGS.h"
 #include "Patch.h"
+#include "PerformanceMetrics.h"
+#include "GS/GSPerfMon.h"
 #include "R5900.h"
 #include "VMManager.h"
 #include "SIO/Pad/Pad.h"
@@ -1327,6 +1329,7 @@ namespace DebugServer
 	{
 		bool iop;
 		u32 pc;
+		u64 cycle; // EE cycle count at the hit, also for IOP hits
 		std::string message;
 		std::vector<u32> callers;
 	};
@@ -1353,7 +1356,7 @@ namespace DebugServer
 	static void recordLog(bool iop, std::string_view message, u32 address, bool watchpoint)
 	{
 		DebugInterface* cpu = iop ? static_cast<DebugInterface*>(&r3000Debug) : &r5900Debug;
-		LogEntry e{iop, cpu->getPC(), std::string(message), {}};
+		LogEntry e{iop, cpu->getPC(), cpuRegs.cycle, std::string(message), {}};
 		int frames = 0;
 		{
 			std::lock_guard lock(s_logMutex);
@@ -1453,6 +1456,8 @@ namespace DebugServer
 			if (summarize)
 				c.out.key("count").unum(groups[i].second);
 			c.out.key("cpu").str(e.iop ? "iop" : "ee");
+			if (!summarize)
+				c.out.key("cycle").unum(e.cycle);
 			c.out.key("location");
 			writeLogLocation(c.out, cpu, e.pc);
 			c.out.key("message").str(e.message);
@@ -2369,6 +2374,78 @@ namespace DebugServer
 		return true;
 	}
 
+	// Host-side performance: the emulator's speed, FPS and thread usage as shown in the OSD, and the GS renderer's
+	// per-frame statistics (averaged over the last 32 presented frames).
+	static bool cmdPerf(Context& c)
+	{
+		if (!requireVM(c))
+			return false;
+		c.out.key("speed").num(PerformanceMetrics::GetSpeed());
+		c.out.key("fps").num(PerformanceMetrics::GetFPS());
+		c.out.key("internal_fps").num(PerformanceMetrics::GetInternalFPS());
+		c.out.key("vps").num(PerformanceMetrics::GetAvgVPS());
+		c.out.key("frame_time_ms").num(PerformanceMetrics::GetAverageFrameTime());
+		c.out.key("frame_time_max_ms").num(PerformanceMetrics::GetMaximumFrameTime());
+		c.out.key("ee_thread_usage").num(PerformanceMetrics::GetCPUThreadUsage());
+		c.out.key("gs_thread_usage").num(PerformanceMetrics::GetGSThreadUsage());
+		c.out.key("vu_thread_usage").num(PerformanceMetrics::GetVUThreadUsage());
+		c.out.key("gpu_usage").num(PerformanceMetrics::GetGPUUsage());
+		c.out.key("gs").beginObject();
+		static constexpr std::pair<const char*, GSPerfMon::counter_t> counters[] = {
+			{"prims", GSPerfMon::Prim},
+			{"draws", GSPerfMon::Draw},
+			{"draw_calls", GSPerfMon::DrawCalls},
+			{"readbacks", GSPerfMon::Readbacks},
+			{"swizzle", GSPerfMon::Swizzle},
+			{"unswizzle", GSPerfMon::Unswizzle},
+			{"texture_copies", GSPerfMon::TextureCopies},
+			{"texture_uploads", GSPerfMon::TextureUploads},
+			{"barriers", GSPerfMon::Barriers},
+			{"render_passes", GSPerfMon::RenderPasses},
+		};
+		for (const auto& [name, counter] : counters)
+			c.out.key(name).num(g_perfmon.Get(counter));
+		c.out.endObject();
+		return true;
+	}
+
+	// Changes a setting of the base layer (PCSX2.ini) in memory and applies it, e.g. EmuCore/Speedhacks EECycleRate or
+	// EmuCore/GS upscale_multiplier. Returns the old value (null if unset) so it can be restored. Only written to disk
+	// with "commit" (or when the UI saves the settings later). The game's settings ini still overrides it.
+	static bool cmdSetSetting(Context& c)
+	{
+		if (!requireVM(c))
+			return false;
+		const std::string section = c.req.str("section");
+		const std::string key = c.req.str("key");
+		if (section.empty() || key.empty())
+		{
+			c.error = "section and key are required";
+			return false;
+		}
+		const bool has_value = c.req.has("value");
+		const std::string value = c.req.str("value");
+		const bool commit = c.req.boolean("commit", false);
+		const bool had_old = Host::ContainsBaseSettingValue(section.c_str(), key.c_str());
+		const std::string old = Host::GetBaseStringSettingValue(section.c_str(), key.c_str());
+		if (has_value)
+		{
+			runOnCpuThread([&] {
+				Host::SetBaseStringSettingValue(section.c_str(), key.c_str(), value.c_str());
+				if (commit)
+					Host::CommitBaseSettingChanges();
+				VMManager::ApplySettings();
+			});
+		}
+		c.out.key("old");
+		if (had_old)
+			c.out.str(old);
+		else
+			c.out.null();
+		c.out.key("value").str(has_value ? value : old);
+		return true;
+	}
+
 	struct Command
 	{
 		const char* name;
@@ -2419,6 +2496,8 @@ namespace DebugServer
 		{"save_state", cmdSaveState, true},
 		{"load_state", cmdLoadState, true},
 		{"reload_cheats", cmdReloadCheats, true},
+		{"perf", cmdPerf, false},
+		{"set_setting", cmdSetSetting, true},
 	};
 
 	static std::mutex s_exclusiveMutex;

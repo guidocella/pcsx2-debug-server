@@ -99,7 +99,7 @@ connection are answered in order. Address-like fields take a number or an expres
 | `set_memcheck` | `address`, `size` or `end`, `type` (`read`/`write`/`readwrite`/`onchange`), plus the breakpoint options, including `backtrace` |
 | `remove_memcheck`, `enable_memcheck` | `address` (and optionally `size`/`end`), `enabled` |
 | `list_breakpoints`, `clear_breakpoints` | |
-| `get_log` | `summarize`, `clear`, `max` → `total`, `dropped`, `entries` or `groups` (with `count`), `distinct`; the buffer keeps the last 100000 hits. Log-only breakpoints keep recording while the VM runs between commands, and the buffer survives savestate loads, so empty it (or clear the breakpoints, which `ps2.py clear` follows with an empty `get_log`) before the run you want to read |
+| `get_log` | `summarize`, `clear`, `max` → `total`, `dropped`, `entries` (with the EE `cycle` count at each hit) or `groups` (with `count`), `distinct`; the buffer keeps the last 100000 hits. Log-only breakpoints keep recording while the VM runs between commands, and the buffer survives savestate loads, so empty it (or clear the breakpoints, which `ps2.py clear` follows with an empty `get_log`) before the run you want to read |
 | `pause`, `resume` | |
 | `wait` | `timeout_ms` → `timed_out`, `stop` |
 | `step`, `step_over`, `step_out`, `run_to` | `address` (run_to), `timeout_ms` → `stop` |
@@ -110,6 +110,8 @@ connection are answered in order. Address-like fields take a number or an expres
 | `screenshot` | `width`, `height` (0 = internal resolution) → `png_base64` |
 | `save_state`, `load_state` | `slot` (1–10) or `path` |
 | `reload_cheats` | → `cheats_enabled`, `cheats`, `patches`, `gamedb_patches` |
+| `perf` | → host performance as in the OSD: `speed`, `fps`, `internal_fps`, `vps`, `frame_time_ms`, `frame_time_max_ms`, `ee_thread_usage`, `gs_thread_usage`, `vu_thread_usage`, `gpu_usage`, and `gs` (per-frame renderer counters averaged over 32 frames: `draws`, `draw_calls`, `prims`, `readbacks`, `swizzle`, `texture_uploads`, `texture_copies`, `barriers`, `render_passes`…) |
+| `set_setting` | `section`, `key`, `value` (omit to read), `commit` → `old` (null if unset), `value`. Sets a PCSX2.ini (base layer) value in memory and applies it, e.g. `EmuCore/Speedhacks` `EECycleRate`, or `EmuCore/GS` `DumpGSData` for draw dumps; only saved to disk with `commit`, and the game's settings ini still overrides it |
 
 `stop` describes why and where execution stopped: `reason`, the breakpoints/watchpoints that fired (`hits`), and the
 `ee`/`iop` locations.
