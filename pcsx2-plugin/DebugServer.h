@@ -21,7 +21,7 @@ namespace DebugServer
 	bool IsRunning();
 
 	// Whether a client is connected, or one sent a request in the last PCSX2_DEBUG_SERVER_LINGER
-	// seconds (default 600; scripts connect per command). pcsx2-qt doesn't pause on focus loss while
+	// seconds (default 600; scripts connect per command; requests with "linger": false don't count). pcsx2-qt doesn't pause on focus loss while
 	// it is, since the debugger's user is in another window (patch in QtHost.cpp), and the audio
 	// output is muted (patch in SPU2/spu2.cpp).
 	bool HasClients();

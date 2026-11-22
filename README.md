@@ -70,14 +70,15 @@ On startup PCSX2 logs `[DebugServer] Listening on 127.0.0.1:21512`. Set `PCSX2_D
 
 Clients count as present (muted audio, no pause on focus loss, see steps 5 and 6) while connected and for
 `PCSX2_DEBUG_SERVER_LINGER` seconds (default 600) after their last request, so clients that connect once per command
-keep that state between commands.
+keep that state between commands. Requests with `"linger": false` don't start the linger, for scripts run outside debugging
+sessions (e.g. one that only reads some memory) that shouldn't leave the game muted.
 
 ---
 
 ## DebugServer protocol
 
-Newline-delimited JSON over TCP. Each request is an object with `cmd`, optional `id` (echoed back) and `cpu`
-(`"ee"`/`"iop"`); each response is `{"ok":true,"id":…,…fields}` or `{"ok":false,"id":…,"error":"…"}`. Requests on a
+Newline-delimited JSON over TCP. Each request is an object with `cmd`, optional `id` (echoed back), `cpu`
+(`"ee"`/`"iop"`) and `linger` (default true; false: see above); each response is `{"ok":true,"id":…,…fields}` or `{"ok":false,"id":…,"error":"…"}`. Requests on a
 connection are answered in order. Address-like fields take a number or an expression string.
 
 | Command | Parameters |

@@ -2502,9 +2502,12 @@ namespace DebugServer
 
 	static std::mutex s_exclusiveMutex;
 
-	static std::string handleLine(std::string_view line)
+	// linger: whether the request keeps clients present after it (see HasClients()); a request with
+	// "linger": false doesn't, for scripts that only read something and shouldn't mute the game.
+	static std::string handleLine(std::string_view line, bool& linger)
 	{
 		Request req;
+		linger = true;
 		std::string error;
 		std::string id;
 		std::string payload;
@@ -2513,6 +2516,7 @@ namespace DebugServer
 		if (JsonParser(line).parseObject(req.params, error))
 		{
 			id = req.str("id");
+			linger = req.boolean("linger", true);
 			const std::string cmd = req.str("cmd");
 			const std::string cpuName = req.str("cpu", "ee");
 			const bool iop = cpuName == "iop" || cpuName == "IOP" || cpuName == "r3000";
@@ -2633,9 +2637,11 @@ namespace DebugServer
 					line.remove_suffix(1);
 				if (line.empty())
 					continue;
-				s_lastRequest.store(nowMs());
-				alive = sendAll(sock, handleLine(line) + '\n');
-				s_lastRequest.store(nowMs());
+				// While connected the client is present anyway; the linger starts after the request.
+				bool linger;
+				alive = sendAll(sock, handleLine(line, linger) + '\n');
+				if (linger)
+					s_lastRequest.store(nowMs());
 			}
 			buffer.erase(0, start);
 			if (!alive)
