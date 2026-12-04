@@ -54,6 +54,8 @@ typedef int socket_t;
 
 #include "Config.h"
 #include "Counters.h"
+#include "GS.h"
+#include "Memory.h"
 #include "Host.h"
 #include "MTGS.h"
 #include "Patch.h"
@@ -917,6 +919,23 @@ namespace DebugServer
 
 	static constexpr int MAX_READ = 1024 * 1024;
 
+	// EE hardware registers (0x10000000-0x1000ffff: timers, IPU, GIF, VIF,
+	// DMA, INTC) and the GS privileged registers (0x12000000-0x12001fff) read
+	// from PCSX2's copies, without the side effects of a CPU read (FIFOs).
+	// The debug interface's Read8 gives nothing there.
+	static u8 readByte(Context& c, u32 a, bool& valid)
+	{
+		if (c.bpCpu == BREAKPOINT_EE)
+		{
+			const u32 p = a & 0x1fffffff;
+			if (p >= 0x10000000 && p < 0x10010000)
+				return psHu8(p);
+			if (p >= 0x12000000 && p < 0x12002000)
+				return *PS2GS_BASE(p);
+		}
+		return c.cpu->Read8(a, &valid);
+	}
+
 	static bool cmdReadMemory(Context& c)
 	{
 		if (!requireVM(c))
@@ -933,7 +952,7 @@ namespace DebugServer
 		for (int i = 0; i < len; i++)
 		{
 			bool valid = true;
-			const u8 b = c.cpu->Read8(addr + i, &valid);
+			const u8 b = readByte(c, addr + i, valid);
 			if (!valid)
 				invalid++;
 			hex += digits[b >> 4];

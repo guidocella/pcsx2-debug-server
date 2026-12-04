@@ -87,7 +87,7 @@ connection are answered in order. Address-like fields take a number or an expres
 | `read_registers` | `category` (index or name; omit for all) |
 | `write_register` | `name`, or `category` + `index`; `value` (hex string up to 128 bits) |
 | `set_pc` | `value` |
-| `read_memory` | `address`, `length` (≤ 1 MiB) → `hex`, `invalid_bytes` |
+| `read_memory` | `address`, `length` (≤ 1 MiB) → `hex`, `invalid_bytes`. EE hardware registers (0x10000000-0x1000ffff) and GS privileged registers (0x12000000-0x12001fff) are read from PCSX2's copies, without side effects |
 | `write_memory` | `address`, `data` (hex) |
 | `read_string` | `address`, `max_length` → `hex`, `terminated` |
 | `find_memory` | `pattern` (hex, `??` wildcards), `start`, `end`, `align`, `max_results` |
