@@ -1,0 +1,352 @@
+diff --git a/pcsx2-qt/QtHost.cpp b/pcsx2-qt/QtHost.cpp
+index 8f65cf0..b30d5b6 100644
+--- a/pcsx2-qt/QtHost.cpp
++++ b/pcsx2-qt/QtHost.cpp
+@@ -18,6 +18,7 @@
+ #include "pcsx2/CDVD/CDVD.h"
+ #include "pcsx2/Counters.h"
+ #include "pcsx2/DebugTools/Debug.h"
++#include "pcsx2/DebugTools/DebugServer/DebugServer.h"
+ #include "pcsx2/GS.h"
+ #include "pcsx2/GS/GS.h"
+ #include "pcsx2/GSDumpReplayer.h"
+@@ -807,7 +808,8 @@ void EmuThread::onApplicationStateChanged(Qt::ApplicationState state)
+ 	const bool focus_loss = (state != Qt::ApplicationActive);
+ 	if (focus_loss)
+ 	{
+-		if (m_pause_on_focus_loss && !m_was_paused_by_focus_loss && VMManager::GetState() == VMState::Running)
++		if (m_pause_on_focus_loss && !m_was_paused_by_focus_loss && VMManager::GetState() == VMState::Running &&
++			!DebugServer::HasClients())
+ 		{
+ 			m_was_paused_by_focus_loss = true;
+ 			VMManager::SetPaused(true);
+diff --git a/pcsx2/CMakeLists.txt b/pcsx2/CMakeLists.txt
+index 9d00abc..b391338 100644
+--- a/pcsx2/CMakeLists.txt
++++ b/pcsx2/CMakeLists.txt
+@@ -806,6 +806,12 @@ endif()
+ # DebugTools sources
+ set(pcsx2DebugToolsSources
+ 	DebugTools/DebugInterface.cpp
++	DebugTools/DebugServer/BreakpointCommands.cpp
++	DebugTools/DebugServer/Commands.cpp
++	DebugTools/DebugServer/DebugServer.cpp
++	DebugTools/DebugServer/ExecutionCommands.cpp
++	DebugTools/DebugServer/MachineCommands.cpp
++	DebugTools/DebugServer/MemoryCommands.cpp
+ 	DebugTools/DisassemblyManager.cpp
+ 	DebugTools/ExpressionParser.cpp
+ 	DebugTools/MIPSAnalyst.cpp
+@@ -824,6 +830,8 @@ set(pcsx2DebugToolsSources
+ # DebugTools headers
+ set(pcsx2DebugToolsHeaders
+ 	DebugTools/DebugInterface.h
++	DebugTools/DebugServer/Commands.h
++	DebugTools/DebugServer/DebugServer.h
+ 	DebugTools/DisassemblyManager.h
+ 	DebugTools/ExpressionParser.h
+ 	DebugTools/MIPSAnalyst.h
+@@ -1157,6 +1165,7 @@ target_link_libraries(PCSX2_FLAGS INTERFACE
+ 	cubeb
+ 	rcheevos
+ 	discord-rpc
++	rapidjson
+ 	simpleini
+ 	freesurround
+ 	Freetype::Freetype
+diff --git a/pcsx2/DebugTools/Breakpoints.cpp b/pcsx2/DebugTools/Breakpoints.cpp
+index a9677eb..13271cd 100644
+--- a/pcsx2/DebugTools/Breakpoints.cpp
++++ b/pcsx2/DebugTools/Breakpoints.cpp
+@@ -2,9 +2,11 @@
+ // SPDX-License-Identifier: GPL-3.0+
+ 
+ #include "Breakpoints.h"
++#include "DebugServer/DebugServer.h"
+ #include "SymbolGuardian.h"
+ #include "MIPSAnalyst.h"
+ #include <cstdio>
++#include <cstring>
+ #include "R5900.h"
+ #include "R5900OpcodeTables.h"
+ #include "R3000A.h"
+@@ -102,6 +104,22 @@ static bool ParseInstrumentationLogFormat(const std::string& format, std::string
+ 	return true;
+ }
+ 
++// Splits the format off an expression: ":f" prints the low 32 bits as a float (e.g. {f12:f}),
++// ":d" prints a signed decimal and ":u" an unsigned decimal. The default, ":x", is hex.
++static char SplitInstrumentationLogFormatSpec(std::string& expression)
++{
++	if (expression.size() > 2 && expression[expression.size() - 2] == ':')
++	{
++		const char spec = expression.back();
++		if (spec == 'f' || spec == 'd' || spec == 'u' || spec == 'x')
++		{
++			expression.resize(expression.size() - 2);
++			return spec;
++		}
++	}
++	return 'x';
++}
++
+ // Example of evaluated strings:
+ // format: "hit at PC={pc} ra={ra} a0={a0} a1={a1} v0={v0} sp={sp} mem=[{sp}]={{[{sp}]}} lit={{braces}}"
+ // out: "hit at PC=0x438AB4 ra=0x438AAC a0=0x0 a1=0x0 v0=0x0 sp=0x1FFFA70 mem=[0x1FFFA70]={[0x1FFFA70]} lit={braces}"
+@@ -113,14 +131,31 @@ std::string EvaluateInstrumentationLogFormat(DebugInterface& debug, const std::s
+ 		format,
+ 		error,
+ 		[&out](const std::string& literal) { out += literal; },
+-		[&out, &debug](const std::string& expression) {
++		[&out, &debug](std::string expression) {
++			const char spec = SplitInstrumentationLogFormatSpec(expression);
+ 			PostfixExpression expr;
+ 			std::string err;
+ 			u64 value;
+ 			if (debug.initExpression(expression.c_str(), expr, err) && debug.parseExpression(expr, value, err))
+ 			{
+-				char buffer[32];
+-				std::snprintf(buffer, sizeof(buffer), "0x%llX", static_cast<unsigned long long>(value));
++				char buffer[48];
++				if (spec == 'f')
++				{
++					const u32 bits = static_cast<u32>(value);
++					float f;
++					std::memcpy(&f, &bits, sizeof(f));
++					std::snprintf(buffer, sizeof(buffer), "%.9g", f);
++				}
++				else if (spec == 'd')
++				{
++					// Registers are 64-bit; print a sign-extended word as 32-bit.
++					const s64 v = (value >> 32) == 0 ? static_cast<s32>(value) : static_cast<s64>(value);
++					std::snprintf(buffer, sizeof(buffer), "%lld", static_cast<long long>(v));
++				}
++				else if (spec == 'u')
++					std::snprintf(buffer, sizeof(buffer), "%llu", static_cast<unsigned long long>(value));
++				else
++					std::snprintf(buffer, sizeof(buffer), "0x%llX", static_cast<unsigned long long>(value));
+ 				out += buffer;
+ 			}
+ 			else
+@@ -138,20 +173,22 @@ bool ValidateInstrumentationLogFormat(DebugInterface& debug, const std::string&
+ 		format,
+ 		error,
+ 		[](const std::string&) {},
+-		[&areExpressionsValid, &error, &debug](const std::string& expression) {
++		[&areExpressionsValid, &error, &debug](std::string expression) {
+ 			if (!areExpressionsValid)
+ 				return;
++			SplitInstrumentationLogFormatSpec(expression);
++			// Only compile the expression: evaluating it now would read memory through the
++			// current registers, rejecting e.g. {[a0+4]} whenever a0 isn't a valid pointer yet.
+ 			PostfixExpression expr;
+-			u64 value;
+-			if (!debug.initExpression(expression.c_str(), expr, error) ||
+-				!debug.parseExpression(expr, value, error))
++			if (!debug.initExpression(expression.c_str(), expr, error))
+ 				areExpressionsValid = false;
+ 		});
+ 	return areBracketsBalanced && areExpressionsValid;
+ }
+ 
+ // Logs an instrumentation message to the console for the breakpoint/memcheck that was just hit.
+-static void LogInstrumentation(BreakPointCpu cpu, const std::string& logFormat)
++// address is the breakpoint's, or the start of the memcheck's range.
++static void LogInstrumentation(BreakPointCpu cpu, const std::string& logFormat, u32 address, bool memcheck)
+ {
+ 	if (logFormat.empty())
+ 		return;
+@@ -159,7 +196,9 @@ static void LogInstrumentation(BreakPointCpu cpu, const std::string& logFormat)
+ 	DebugInterface& debug = (cpu == BREAKPOINT_IOP) ? static_cast<DebugInterface&>(r3000Debug)
+ 													: static_cast<DebugInterface&>(r5900Debug);
+ 	const ConsoleColors color = (cpu == BREAKPOINT_IOP) ? Color_Yellow : Color_Cyan;
+-	Console.WriteLn(color, "%s", EvaluateInstrumentationLogFormat(debug, logFormat).c_str());
++	const std::string message = EvaluateInstrumentationLogFormat(debug, logFormat);
++	Console.WriteLn(color, "%s", message.c_str());
++	DebugServer::OnInstrumentationLog(cpu == BREAKPOINT_IOP, message, address, memcheck);
+ }
+ 
+ std::string GetMemCheckDefaultLogFormat(BreakPointCpu cpu)
+@@ -500,7 +539,7 @@ bool CBreakPoints::HandleBreakpointHit(BreakPointCpu cpu, u32 addr)
+ 	const bool continueOnHit = breakpoint.continueOnHit;
+ 
+ 	if (instrumentationEnabled)
+-		LogInstrumentation(cpu, logFormat);
++		LogInstrumentation(cpu, logFormat, addr, false);
+ 
+ 	if(breakpoint.maxHits > 0 && breakpoint.hitsSinceEnabled >= breakpoint.maxHits)
+ 	{
+@@ -530,7 +569,7 @@ bool CBreakPoints::HandleMemCheckHit(BreakPointCpu cpu, u32 start, u32 end)
+ 	const bool continueOnHit = memCheck.continueOnHit;
+ 
+ 	if (instrumentationEnabled)
+-		LogInstrumentation(cpu, logFormat);
++		LogInstrumentation(cpu, logFormat, start, true);
+ 
+ 	if(memCheck.maxHits > 0 && memCheck.hitsSinceEnabled >= memCheck.maxHits)
+ 	{
+diff --git a/pcsx2/DebugTools/Breakpoints.h b/pcsx2/DebugTools/Breakpoints.h
+index 148c446..03047ee 100644
+--- a/pcsx2/DebugTools/Breakpoints.h
++++ b/pcsx2/DebugTools/Breakpoints.h
+@@ -173,6 +173,7 @@ public:
+ 		return std::count_if(breakPoints_.begin(), breakPoints_.end(), [](const BreakPoint& bp) { return !bp.temporary; });
+ 	}
+ 	static size_t GetNumMemchecks() { return memChecks_.size(); }
++	static bool HasAnyBreakpointsOrMemchecks() { return !breakPoints_.empty() || !memChecks_.empty(); }
+ 
+ 	static void Update(BreakPointCpu cpu = BREAKPOINT_IOP_AND_EE, u32 addr = 0);
+ 
+diff --git a/pcsx2/DebugTools/DebugServer b/pcsx2/DebugTools/DebugServer
+new file mode 120000
+index 0000000..4c85484
+--- /dev/null
++++ b/pcsx2/DebugTools/DebugServer
+@@ -0,0 +1 @@
++../../../pcsx2-debug-server/src
+\ No newline at end of file
+diff --git a/pcsx2/Interpreter.cpp b/pcsx2/Interpreter.cpp
+index 4faad6c..684381c 100644
+--- a/pcsx2/Interpreter.cpp
++++ b/pcsx2/Interpreter.cpp
+@@ -117,8 +117,12 @@ void intMemcheck(u32 op, u32 bits, bool store)
+ 				continue;
+ 		}
+ 
+-		if (start < check.end && check.start < end)
++		// Like the recompiler's dynarecMemcheck: count the hit and log it, and only stop when it asks to.
++		if (start < check.end && check.start < end && CBreakPoints::HandleMemCheckHit(BREAKPOINT_EE, check.start, check.end))
++		{
+ 			intBreakpoint(true);
++			return;
++		}
+ 	}
+ }
+ 
+@@ -155,21 +159,17 @@ void intCheckMemcheck()
+ 
+ static void execI()
+ {
+-	// execI is called for every instruction so it must remains as light as possible.
+-	// If you enable the next define, Interpreter will be much slower (around
+-	// ~4fps on 3.9GHz Haswell vs ~8fps (even 10fps on dev build))
+-	// Extra note: due to some cycle count issue PCSX2's internal debugger is
+-	// not yet usable with the interpreter
+-//#define EXTRA_DEBUG
+-#if defined(EXTRA_DEBUG) || defined(PCSX2_DEVBUILD)
+-	// check if any breakpoints or memchecks are triggered by this instruction
+-	if (isBreakpointNeeded(cpuRegs.pc))
+-		intBreakpoint(false);
++	// execI is called for every instruction, so only check them while there are any.
++	if (CBreakPoints::HasAnyBreakpointsOrMemchecks())
++	{
++		// check if any breakpoints or memchecks are triggered by this instruction
++		if (isBreakpointNeeded(cpuRegs.pc))
++			intBreakpoint(false);
+ 
+-	intCheckMemcheck();
++		intCheckMemcheck();
+ 
+-	CBreakPoints::CommitClearSkipFirst(BREAKPOINT_EE);
+-#endif
++		CBreakPoints::CommitClearSkipFirst(BREAKPOINT_EE);
++	}
+ 
+ 	const u32 pc = cpuRegs.pc;
+ 	// We need to increase the pc before executing the memRead32. An exception could appears
+diff --git a/pcsx2/SPU2/spu2.cpp b/pcsx2/SPU2/spu2.cpp
+index 2c7a5f8..054ccb8 100644
+--- a/pcsx2/SPU2/spu2.cpp
++++ b/pcsx2/SPU2/spu2.cpp
+@@ -29,6 +29,7 @@ u64 lClocks = 0;
+ static bool s_audio_capture_active = false;
+ static bool s_psxmode = false;
+ static bool s_output_muted = false;
++static bool s_output_silenced = false;
+ 
+ static std::unique_ptr<AudioStream> s_output_stream;
+ static std::array<float, AudioStream::CHUNK_SIZE * 2> s_current_chunk;
+@@ -192,16 +193,29 @@ bool SPU2::IsOutputMuted()
+ 	return s_output_muted;
+ }
+ 
++void SPU2::SetSilenced(bool silenced)
++{
++	if (silenced == s_output_silenced)
++		return;
++
++	if (silenced && s_output_stream)
++		SPU2::SaveOutputVolume();
++
++	s_output_silenced = silenced;
++	if (s_output_stream)
++		SPU2::UpdateOutputVolume();
++}
++
+ void SPU2::UpdateOutputVolume()
+ {
+-	s_output_stream->SetOutputVolume(s_output_muted ?
++	s_output_stream->SetOutputVolume((s_output_muted || s_output_silenced) ?
+ 										 0 : (VMManager::GetTargetSpeed() == 1.0f ?
+ 										 	s_standard_volume : s_fast_forward_volume));
+ }
+ 
+ void SPU2::SaveOutputVolume()
+ {
+-	if (!s_output_muted)
++	if (!s_output_muted && !s_output_silenced)
+ 	{
+ 		if (VMManager::GetTargetSpeed() == 1.0f)
+ 			s_standard_volume = GetOutputVolume();
+@@ -270,7 +284,7 @@ void SPU2::OnTargetSpeedChanged()
+ 	s_output_stream->SetNominalRate(GetNominalRate());
+ 
+ 	// Flipped save as speed has already changed.
+-	if (!s_output_muted)
++	if (!s_output_muted && !s_output_silenced)
+ 	{
+ 		if (VMManager::GetTargetSpeed() == 1.0f)
+ 		{
+diff --git a/pcsx2/SPU2/spu2.h b/pcsx2/SPU2/spu2.h
+index d7e963a..e3f01e5 100644
+--- a/pcsx2/SPU2/spu2.h
++++ b/pcsx2/SPU2/spu2.h
+@@ -42,6 +42,9 @@ bool SetOutputMuted(const bool muted);
+ /// Returns true if the output is muted (distinct from 0%).
+ bool IsOutputMuted();
+ 
++/// Silences the output independently of whether the user muted it.
++void SetSilenced(bool silenced);
++
+ /// Updates the current volume based on running state.
+ void UpdateOutputVolume();
+ 
+diff --git a/pcsx2/VMManager.cpp b/pcsx2/VMManager.cpp
+index b42c87b..0409dbd 100644
+--- a/pcsx2/VMManager.cpp
++++ b/pcsx2/VMManager.cpp
+@@ -8,6 +8,7 @@
+ #include "Counters.h"
+ #include "DEV9/DEV9.h"
+ #include "DebugTools/DebugInterface.h"
++#include "DebugTools/DebugServer/DebugServer.h"
+ #include "DebugTools/SymbolImporter.h"
+ #include "Elfheader.h"
+ #include "FW.h"
+@@ -428,6 +429,8 @@ bool VMManager::Internal::CPUThreadInitialize()
+ 
+ 	ReloadPINE();
+ 
++	DebugServer::Start();
++
+ 	if (EmuConfig.EnableDiscordPresence)
+ 		InitializeDiscordPresence();
+ 
+@@ -442,6 +445,7 @@ void VMManager::Internal::CPUThreadShutdown()
+ {
+ 	ShutdownDiscordPresence();
+ 
++	DebugServer::Stop();
+ 	PINEServer::Deinitialize();
+ 
+ 	Achievements::Shutdown(false);
