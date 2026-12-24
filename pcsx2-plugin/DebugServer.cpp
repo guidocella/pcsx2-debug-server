@@ -2312,7 +2312,8 @@ namespace DebugServer
 		for (u32& p : pixels)
 			p |= 0xFF000000u; // the display output's alpha is meaningless
 		const RGBA8Image image(w, h, std::move(pixels));
-		const auto png = image.SaveToBuffer("screenshot.png");
+		// PNG compression: quality / 10 is zlib's level. The default is slow, 0.25 s for a 640x480 frame.
+		const auto png = image.SaveToBuffer("screenshot.png", static_cast<u8>(std::clamp<int64_t>(c.req.integer("quality", 85), 1, 100)));
 		if (!png)
 			return c.fail("PNG encoding failed");
 		c.out.key("width").unum(w);

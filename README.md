@@ -108,7 +108,7 @@ connection are answered in order. Address-like fields take a number or an expres
 | `get_threads`, `get_modules`, `get_backtrace` | `thread`, `max_frames` |
 | `pad_press` | `inputs` (e.g. `"cross,l_left=0.5"`), `frames`, `port` (1–2) → `stop` when it frame-advanced from a pause |
 | `pad_set`, `pad_release` | `inputs` (release: empty = everything), `port` |
-| `screenshot` | `width`, `height` (0 = internal resolution) → `png_base64` |
+| `screenshot` | `width`, `height` (0 = internal resolution), `quality` (PNG compression level x 10, default 85) → `png_base64` |
 | `save_state`, `load_state` | `slot` (1–10) or `path` |
 | `reload_cheats` | → `cheats_enabled`, `cheats`, `patches`, `gamedb_patches` |
 | `perf` | → host performance as in the OSD: `speed`, `fps`, `internal_fps`, `vps`, `frame_time_ms`, `frame_time_max_ms`, `ee_thread_usage`, `gs_thread_usage`, `vu_thread_usage`, `gpu_usage`, and `gs` (per-frame renderer counters averaged over 32 frames: `draws`, `draw_calls`, `prims`, `readbacks`, `swizzle`, `texture_uploads`, `texture_copies`, `barriers`, `render_passes`…) |
