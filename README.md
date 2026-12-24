@@ -23,7 +23,6 @@ then build as usual. The patch:
 
 - links `src/` as `pcsx2/DebugTools/DebugServer`, adds it to CMake, and starts and stops the server with the CPU thread;
 - passes the hits of breakpoints that log to the server;
-- silences the game and doesn't pause it on focus loss while there are clients;
 - adds the formats `{f12:f}` (float), `{v0:d}` and `{v0:u}` (decimal) to the logs of breakpoints, and accepts expressions like
   `{[a0+4]}` when `a0` isn't a valid pointer yet;
 - makes breakpoints and watchpoints work with the EE interpreter.
@@ -36,7 +35,7 @@ of the debug server.
 | File | Has |
 |---|---|
 | `DebugServer.h` | What the rest of PCSX2 calls |
-| `DebugServer.cpp` | The TCP server, finding and running the commands, whether there are clients |
+| `DebugServer.cpp` | The TCP server, finding and running the commands |
 | `Commands.h`, `Commands.cpp` | What the commands share: the JSON writer, reading parameters, helpers |
 | `ExecutionCommands.cpp` | Pausing, stepping, frame advance, why the VM stopped, threads, backtraces |
 | `BreakpointCommands.cpp` | Breakpoints, watchpoints, the log of their hits |
@@ -46,17 +45,14 @@ of the debug server.
 To add a command, write its handler and add it to the table at the end of its file, with what it needs (a VM, a pause) and whether it
 must not run at the same time as others.
 
-## Environment variables
+## Environment variable
 
-- `PCSX2_DEBUG_SERVER_PORT`: another port than 21512, for the server and the clients. It only listens on localhost.
-- `PCSX2_DEBUG_SERVER_LINGER`: for how many seconds after the last request the game stays muted and unpaused on focus loss (default
-  600), since `ps2.py` connects once per command. Requests with `"linger": false` don't count, for scripts that only read something and
-  shouldn't leave the game muted.
+`PCSX2_DEBUG_SERVER_PORT`: another port than 21512, for the server and the clients. It only listens on localhost.
 
 ## Protocol
 
-One JSON object per line. A request has `cmd`, optionally `id` (echoed back), `cpu` (`"ee"`, the default, or `"iop"`) and `linger` (see
-above), and the command's parameters. The reply has `ok`, and the command's fields or `error`. The requests of a connection are answered
+One JSON object per line. A request has `cmd`, optionally `id` (echoed back), `cpu` (`"ee"`, the default, or `"iop"`),
+and the command's parameters. The reply has `ok`, and the command's fields or `error`. The requests of a connection are answered
 in order. Addresses are numbers, or expressions of PCSX2's debugger in strings, where bare numbers are hex: `"1000e0"`, `"a0+10"`,
 `"main"`, `"[gp-7ff0]"`.
 

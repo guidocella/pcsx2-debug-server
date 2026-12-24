@@ -29,12 +29,10 @@ static int closesocket(Socket s) { return close(s); }
 
 #include "DebugTools/SymbolImporter.h"
 #include "Host.h"
-#include "SPU2/spu2.h"
 
 #include "common/Console.h"
 
 #include <atomic>
-#include <chrono>
 #include <cstdlib>
 #include <mutex>
 #include <set>
@@ -118,39 +116,6 @@ namespace DebugServer
 		return std::string(out.result());
 	}
 
-	// ------------------------------------------------------------ Whether there are clients
-
-	static int s_lingerSeconds = 600;
-	static std::atomic<s64> s_lastRequestMs{INT64_MIN / 2};
-
-	static s64 nowMs()
-	{
-		using namespace std::chrono;
-		return duration_cast<milliseconds>(steady_clock::now().time_since_epoch()).count();
-	}
-
-	bool HasClients()
-	{
-		{
-			std::lock_guard lock(s_clientsMutex);
-			if (!s_clients.empty())
-				return true;
-		}
-		return nowMs() - s_lastRequestMs.load() < s_lingerSeconds * s64{1000};
-	}
-
-	// Mutes the game while there are clients. Called regularly by the server's thread.
-	static void updateMute()
-	{
-		static bool s_muted = false;
-		const bool mute = HasClients();
-		if (mute != s_muted)
-		{
-			s_muted = mute;
-			Host::RunOnCPUThread([mute] { SPU2::SetSilenced(mute); });
-		}
-	}
-
 	// ------------------------------------------------------------ Sockets
 
 	static bool sendAll(Socket socket, std::string_view data)
@@ -170,11 +135,7 @@ namespace DebugServer
 		Request request;
 		std::string error;
 		request.parse(line, error);
-		const bool sent = sendAll(socket, handleRequest(request, std::move(error)) + '\n');
-		// For scripts that only read something and shouldn't leave the game muted.
-		if (request.boolean("linger", true))
-			s_lastRequestMs.store(nowMs());
-		return sent;
+		return sendAll(socket, handleRequest(request, std::move(error)) + '\n');
 	}
 
 	static void serveClient(Socket socket)
@@ -238,8 +199,7 @@ namespace DebugServer
 		bool hadClient = false;
 		while (s_running.load())
 		{
-			updateMute();
-			// With a timeout, to notice Stop() and the end of the linger
+			// With a timeout, to notice Stop()
 			fd_set sockets;
 			FD_ZERO(&sockets);
 			FD_SET(listener, &sockets);
@@ -283,7 +243,6 @@ namespace DebugServer
 		WSADATA data;
 		WSAStartup(MAKEWORD(2, 2), &data);
 #endif
-		s_lingerSeconds = environmentInt("PCSX2_DEBUG_SERVER_LINGER", s_lingerSeconds);
 		s_thread = std::thread(serve, environmentInt("PCSX2_DEBUG_SERVER_PORT", DEFAULT_PORT));
 	}
 

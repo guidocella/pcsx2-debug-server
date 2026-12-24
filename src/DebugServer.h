@@ -16,10 +16,6 @@ namespace DebugServer
 	void Start();
 	void Stop();
 
-	// Whether a client is connected, or sent a request in the last PCSX2_DEBUG_SERVER_LINGER seconds (scripts connect
-	// once per command). Meanwhile the user is in another window, so the game is muted and doesn't pause on focus loss.
-	bool HasClients();
-
 	// Records a hit of a breakpoint or watchpoint that logs, for get_log. address is the breakpoint's, or the start of
 	// the watchpoint's range. Called on the CPU thread.
 	void OnInstrumentationLog(bool iop, std::string_view message, u32 address, bool watchpoint);
